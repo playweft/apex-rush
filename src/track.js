@@ -76,13 +76,45 @@ export function createTrack() {
       laneK = k / Math.max(0.35, 1 - k * lateral);
     return clamp(Math.sqrt(18 / Math.max(0.0001, Math.abs(laneK))), 8, 76);
   }
-  function targetSpeed(distance, cruise = 59, lateral = 0) {
+  function targetSpeed(distance, cruise = 59, lateral = 0, plan) {
     let speed = cruise;
     for (let ahead = 0; ahead <= 150; ahead += 5) {
       const limit = cornerSpeed(distance + ahead, lateral);
-      speed = Math.min(speed, Math.sqrt(limit * limit + 2 * 22 * Math.max(0, ahead - 19)));
+      const safe = Math.sqrt(limit * limit + 2 * 22 * Math.max(0, ahead - 19));
+      if (safe >= speed) continue;
+      speed = safe;
+      if (plan) {
+        plan.distance = distance + ahead;
+        plan.speed = limit;
+      }
     }
     return speed;
+  }
+  // Latch a useful corner speed, not the rapidly changing approach speed.
+  // Release a little early to allow human reaction time at the brake button.
+  function brakeAdvice(car, previous) {
+    if (car.forwardSpeed < 0) return null;
+    if (
+      previous &&
+      car.distance <= previous.distance + 3 &&
+      car.speed > previous.speed + (car.braking ? 2.2 : 1.1)
+    )
+      return previous;
+    const plan = {};
+    const safe = targetSpeed(car.distance, 76, car.lateral, plan);
+    if (!plan.speed || car.speed < safe + 1.5 || car.speed < plan.speed + 3.2) return null;
+    // A tightening entry can contain several successive braking points.
+    // Group them so the player can make one continuous brake application.
+    const end = plan.distance + clamp((plan.distance - car.distance) * 0.85, 20, 50);
+    for (let d = plan.distance + 2; d <= end; d += 2) {
+      const limit = cornerSpeed(d, car.lateral);
+      if (limit < plan.speed) {
+        plan.distance = d;
+        plan.speed = limit;
+      }
+    }
+    plan.kph = 5 * Math.round((plan.speed * 3.6) / 5);
+    return plan;
   }
   // Project physical positions onto nearby segments for road contacts and lap progress.
   // The unwrapped hint prevents jumping to a neighboring section or skipping a lap.
@@ -153,5 +185,5 @@ export function createTrack() {
     const c = corners.find((c) => d <= c.exit) ?? corners[0];
     return { ...c, ahead: d >= c.entry && d <= c.exit ? 0 : mod(c.entry - d, length) };
   }
-  return { length, frame, project, curvature, cornerSpeed, targetSpeed, corners, upcoming };
+  return { length, frame, project, curvature, cornerSpeed, targetSpeed, brakeAdvice, corners, upcoming };
 }

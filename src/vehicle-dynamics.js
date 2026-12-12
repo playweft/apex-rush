@@ -27,7 +27,8 @@ export function initializeVehicle(v, track = straightRoad) {
   v.steerAngle ??= 0;
   v.collision ??= 0;
   v.impact ??= 0;
-  v.slip ??= 0;
+  v.driftAngle ??= 0;
+  v.drift ??= 0;
   v.reverseWait ??= 0;
   if (v.x === undefined) {
     const f = track.frame(v.distance, v.lateral);
@@ -51,24 +52,51 @@ export function updateRoadPosition(v, track = straightRoad) {
   v.lateralVelocity = v.vx * road.right.x + v.vz * road.right.z;
   v.forwardSpeed = v.vx * Math.sin(v.yaw) + v.vz * Math.cos(v.yaw);
   v.speed = Math.hypot(v.vx, v.vz);
+  v.slip = Math.abs(v.vz * Math.sin(v.yaw) - v.vx * Math.cos(v.yaw));
 }
+const MAX_DRIFT = 0.16; // Additional body rotation in radians (about 9 degrees).
+const ramp = (x, lo, hi) => {
+  const u = clamp((x - lo) / (hi - lo), 0, 1);
+  return u * u * (3 - 2 * u);
+};
+
+// Rear slip lets the body rotate into a corner while the tyre forces still
+// act on the travel direction. Changing the angle alone cannot change momentum.
+function updateDrift(v, input, track, forward, dt) {
+  const steer = input.intent ?? input.steer ?? 0;
+  const angle = v.driftAngle;
+  const k = track.curvature?.(v.distance) ?? 0;
+  const turn = Math.sign(k);
+  const speed = ramp(forward, 12, 20) * (1 - ramp(forward, 30, 42));
+  const intent = ramp(steer * turn, 0.32, 0.74);
+  const corner = ramp(Math.abs(k), 0.012, 0.03);
+  const room = 1 - ramp(Math.abs(v.lateral), 5, 7.5);
+  const available = v.collision > 0 || v.boosting ? 0 : speed * intent * corner * room;
+  const target = input.brake ? turn * MAX_DRIFT * available : 0;
+  const releasing = angle * target <= 0 || Math.abs(target) < Math.abs(angle);
+  const rate = releasing ? (angle * steer <= 0 || v.collision > 0 ? 15 : 11 - 8 * available) : 12;
+  v.driftAngle += clamp((target - angle) * (1 - Math.exp(-rate * dt)), -1.25 * dt, 1.25 * dt);
+  v.drift = Math.abs(v.driftAngle) / MAX_DRIFT;
+}
+
 export function stepVehicle(v, input, dt, track = straightRoad) {
   if (!v.road) initializeVehicle(v, track);
   v.braking = !!input.brake;
   v.collision = Math.max(0, v.collision - dt);
   v.impact *= Math.exp(-dt * 8);
-  const fx = Math.sin(v.yaw),
-    fz = Math.cos(v.yaw),
+  const rollingYaw = v.yaw + v.driftAngle;
+  const fx = Math.sin(rollingYaw),
+    fz = Math.cos(rollingYaw),
     rx = -fz,
     rz = fx;
   let forward = v.vx * fx + v.vz * fz,
     side = v.vx * rx + v.vz * rz;
   const offroad = Math.abs(v.lateral) > 7.5,
     limit = offroad ? 24 : v.boosting ? 76 : (input.cruise ?? 59);
-  v.throttle = input.brake ? 0 : Math.min(1, (v.throttle ?? 1) + dt * 3.2);
+  v.throttle = input.brake ? 0 : Math.min(input.throttleLimit ?? 1, (v.throttle ?? 1) + dt * 3.2);
   if (input.brake) {
     if (forward > 0.3) {
-      forward = Math.max(0, forward - 30 * dt);
+      forward = Math.max(0, forward - (16 + 14 * ramp(forward, 13, 31)) * dt);
       v.reverseWait = 0;
     } else {
       v.reverseWait += dt;
@@ -107,17 +135,19 @@ export function stepVehicle(v, input, dt, track = straightRoad) {
     const target = -Math.sign(v.lateral) * 0.07;
     desiredYaw = clamp((v.heading - target) * 2, -0.8, 0.8);
   }
-  const load = clamp((Math.abs(forward * desiredYaw) - 9) / 16, 0, 1);
-  const drift = input.brake && forward > 12 && !offroad ? load : 0;
-  v.drift = (v.drift ?? 0) + (drift - (v.drift ?? 0)) * (1 - Math.exp(-dt * 6));
+  updateDrift(v, input, track, forward, dt);
+  // A small yaw response boost on entry, still limited by total tyre grip.
+  const rotation = desiredYaw * v.driftAngle < 0 ? v.drift : 0;
   v.yawRate +=
-    (desiredYaw * (1 + v.drift * 0.09) - v.yawRate) * (1 - Math.exp(-dt * (input.motion ? 15 : 10)));
-  const grip = offroad ? 12 : 30 - v.drift * 7;
+    (desiredYaw * (1 + rotation * 0.085) - v.yawRate) *
+    (1 - Math.exp(-dt * ((input.motion ? 15 : 10) + rotation * 5)));
+  const grip = offroad ? 12 : 30;
   side += clamp(-side * (input.motion ? 16 : 12), -grip, grip) * dt;
-  v.slip = Math.abs(side);
+  // Scrubbing speed through a slide has a cost even after brake release.
+  if (forward > 0) forward = Math.max(0, forward - dt * 1.9 * v.drift * v.drift);
   v.vx = fx * forward + rx * side;
   v.vz = fz * forward + rz * side;
-  v.yaw = wrapAngle(v.yaw + v.yawRate * dt);
+  v.yaw = wrapAngle(rollingYaw + v.yawRate * dt - v.driftAngle);
   v.x += v.vx * dt;
   v.z += v.vz * dt;
   updateRoadPosition(v, track);
@@ -208,7 +238,7 @@ export function aiSteering(v, track, lane = 0) {
   const aim = track.frame(v.distance + lookahead, lane).p;
   const dx = aim.x - v.x,
     dz = aim.z - v.z;
-  const error = wrapAngle(Math.atan2(dx, dz) - v.yaw);
+  const error = wrapAngle(Math.atan2(dx, dz) - v.yaw - v.driftAngle);
   const angle = -Math.atan2(2 * 2.6 * Math.sin(error), Math.max(3, Math.hypot(dx, dz)));
   return clamp(angle / steeringLimit(v.speed), -1, 1);
 }
@@ -230,7 +260,7 @@ export function assistedSteering(v, raw, dt, track = straightRoad) {
     (v.assistWeight ?? 0) + (targetWeight - (v.assistWeight ?? 0)) * (1 - Math.exp(-dt / 0.45)),
   );
   const ahead = track.frame(v.distance + clamp(v.speed * 0.22, 3, 14), v.lateral).dir;
-  const error = wrapAngle(Math.atan2(ahead.x, ahead.z) - v.yaw);
+  const error = wrapAngle(Math.atan2(ahead.x, ahead.z) - v.yaw - v.driftAngle);
   const curve = track.curvature?.(v.distance) ?? 0;
   const feedforward = curve * v.speed * 0.52 * clamp(1 - Math.abs(curve) * 24, 0, 1);
   const correction = clamp(
@@ -253,7 +283,7 @@ export function guardHeading(v, wheelAngle, track = straightRoad) {
     upper = v.lateral > 0 ? outward : limit;
   const roadSpeed = v.vx * v.road.dir.x + v.vz * v.road.dir.z;
   const roadYawRate = -(track.curvature?.(v.distance) ?? 0) * roadSpeed;
-  const predicted = v.heading + (roadYawRate - v.yawRate) * 0.18;
+  const predicted = v.heading - v.driftAngle + (roadYawRate - v.yawRate) * 0.18;
   const requestedYaw = (-v.forwardSpeed * Math.tan(wheelAngle)) / 2.6;
   // The closer to the allowed angle, the less outward yaw remains available.
   const safeYaw = clamp(
@@ -275,10 +305,10 @@ export function motionSteering(v, tilt, track = straightRoad) {
   const target = motionTarget(input, v.speed, v.lateral, bendBias);
   const roadSpeed = v.vx * v.road.dir.x + v.vz * v.road.dir.z;
   const roadYawRate = (-k * roadSpeed) / Math.max(0.35, 1 - k * v.lateral);
-  const error = wrapAngle(v.heading - target);
+  const error = wrapAngle(v.heading - v.driftAngle - target);
   // When released, brake the lateral velocity before the car overshoots.
   const release = clamp(1 - Math.abs(input) * 5, 0, 1) * clamp(1 - Math.abs(k) * 120, 0, 1);
-  const residual = Math.atan2(v.lateralVelocity, Math.max(4, roadSpeed)) - v.heading;
+  const residual = Math.atan2(v.lateralVelocity, Math.max(4, roadSpeed)) - v.heading + v.driftAngle;
   const desiredYaw =
     roadYawRate +
     error * (5.3 + release * 4.7) +

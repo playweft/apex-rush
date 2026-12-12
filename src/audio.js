@@ -92,9 +92,10 @@ export function createAudio() {
     const pitch = rpm * (t - shiftAt < 0.095 ? 0.86 : 1);
     engine.frequency.setTargetAtTime(pitch, t, 0.055);
     second.frequency.setTargetAtTime(pitch * 2.008, t, 0.055);
-    filter.frequency.setTargetAtTime((gas ? 540 : 175) + pitch * 1.5, t, 0.07);
+    filter.frequency.setTargetAtTime(175 + (gas ? 365 * (s.throttle ?? 1) : 0) + pitch * 1.5, t, 0.07);
     wind.setTargetAtTime(0.014 + s.speed * 0.003, t, 0.1);
-    tyres.setTargetAtTime(Math.min(0.39, Math.max(0, (s.slip || 0) - 1.5) * 0.14), t, 0.04);
+    const scrub = Math.max(0, (s.slip || 0) - 1.65);
+    tyres.setTargetAtTime(Math.min(0.37, scrub * 0.1 + (s.drift || 0) * 0.14), t, 0.055);
     turbo.setTargetAtTime(s.boosting ? 0.19 : 0, t, 0.07);
     if (s.impact > previousImpact + 1.6) {
       impact.setValueAtTime(Math.min(1, s.impact * 0.085), t);

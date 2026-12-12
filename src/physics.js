@@ -59,10 +59,13 @@ export function stepRace(s, input, dt, curvature = 0, track = null) {
   if (s.lifted) input = { ...input, gas: false };
   s.motionInput = input.motion ? smoothMotionInput(s.motionInput ?? 0, input.steer || 0, dt) : 0;
   stepNitro(s, { ...input, brake: input.brake || s.forwardSpeed < 0 }, dt);
+  const throttleLimit = cornerThrottle(s, input, track);
   stepVehicle(
     s,
     {
       ...input,
+      throttleLimit,
+      intent: input.steer ?? 0,
       steer: input.motion
         ? motionSteering(s, s.motionInput, road)
         : assistedSteering(s, input.steer, dt, road),
@@ -123,6 +126,34 @@ export function stepRace(s, input, dt, curvature = 0, track = null) {
     s.ghost = null;
   }
 }
+// Keeping a thumb on the pedal while braking behaves like tilt auto-gas.
+// A fresh press or nitro gives the player full control of the exit.
+function cornerThrottle(car, input, track) {
+  if (!input.gas || car.boosting || car.forwardSpeed < 0 || !track?.targetSpeed) {
+    car.brakeDistance = null;
+    return 1;
+  }
+  if (input.brake) {
+    car.brakeDistance = car.distance;
+    return 0;
+  }
+  if (car.brakeDistance == null) return 1;
+  const distance = car.distance - car.brakeDistance;
+  if (distance > 150 || distance < 0) {
+    car.brakeDistance = null;
+    return 1;
+  }
+  const target = track.targetSpeed(car.distance, 59, car.lateral);
+  // Feed power back in as the exit opens up, ahead of the throttle ramp.
+  const ahead = track.targetSpeed(car.distance + car.speed * 0.32, 59, car.lateral);
+  const release = Math.max(
+    clamp((distance - 126) / 24, 0, 1),
+    clamp((target - 53) / 6, 0, 1),
+    clamp((ahead - target - 1) / 4, 0, 1),
+  );
+  return Math.max(release, clamp((target - car.speed + 1) / 5, 0, 1));
+}
+
 function planLane(car, vehicles, length, road) {
   const k = road.curvature?.(car.distance + car.speed * 0.6) ?? 0;
   const preferred = (((car.aiStyle ?? 0) % 3) - 1) * 1.65 + clamp(k * 68, -1.6, 1.6);

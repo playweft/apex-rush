@@ -85,7 +85,9 @@ export async function createWorld(canvas, onLost) {
     const travel = state.forwardSpeed > 6 ? Math.atan2(state.vx, state.vz) : yaw;
     const ahead = track.frame(state.distance + 8 + state.speed * 0.17).dir;
     const lead = T.MathUtils.clamp(angle(Math.atan2(ahead.x, ahead.z) - roadYaw), -0.42, 0.42);
-    const desired = yaw + angle(travel - yaw) * 0.28 + lead * 0.26;
+    // Keep the exit in view while the rear swings out and recovers.
+    const heading = yaw + (state.driftAngle ?? 0);
+    const desired = heading + angle(travel - heading) * 0.28 + lead * 0.26;
     if (camYaw === undefined || reset) camYaw = desired;
     camYaw += angle(desired - camYaw) * (1 - Math.exp(-dt * 10));
     orbit = T.MathUtils.damp(orbit, idle ? 1 : 0, 5, dt);

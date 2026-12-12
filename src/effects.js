@@ -13,7 +13,13 @@ export function createEffects(scene) {
   });
   const marks = new T.InstancedMesh(
     new T.PlaneGeometry(0.257, 1),
-    new T.MeshBasicMaterial({ color: 0x0c0b17, opacity: 0.38, transparent: true, depthWrite: false }),
+    new T.MeshBasicMaterial({
+      color: 0x0c0b17,
+      opacity: 0.43,
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+    }),
     180,
   );
   const transform = new T.Object3D();
@@ -34,10 +40,13 @@ export function createEffects(scene) {
       puff.age += dt * 1.36;
       puff.sprite.visible = puff.age < 1;
       puff.sprite.position.y += dt * 0.64;
-      puff.sprite.material.opacity = 0.28 * (1 - puff.age);
-      puff.sprite.scale.setScalar(0.42 + puff.age * 1.43);
+      puff.sprite.material.opacity = puff.opacity * (1 - puff.age);
+      const size = 0.56 + puff.age * 1.74;
+      puff.sprite.scale.set(size, size * 0.7, 1);
     }
-    if (!(state.speed > 9 && (state.slip > 2.15 || state.braking || Math.abs(state.lateral) > 7.5))) {
+    const shoulder = Math.abs(state.lateral) > 7.5;
+    const intensity = shoulder ? 0.7 : T.MathUtils.smoothstep(state.slip, 1.85, 4.2);
+    if (!(state.speed > 9 && (intensity > 0.06 || state.drift > 0.24))) {
       last = null;
       return;
     }
@@ -58,9 +67,11 @@ export function createEffects(scene) {
         marks.instanceMatrix.needsUpdate = true;
       }
       points.push(p);
-      if (state.slip > 2.4 || Math.abs(state.lateral) > 7.5) {
+      if (intensity > 0.16) {
         const puff = smoke[particle++ % smoke.length];
         puff.age = 0;
+        puff.opacity = intensity * 0.17;
+        puff.sprite.material.color.setHex(shoulder ? 0xebc69d : 0xd8e1f1);
         puff.sprite.position.copy(p).y += 0.17;
       }
     }

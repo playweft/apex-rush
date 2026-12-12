@@ -32,6 +32,7 @@ let world,
   lap = 1,
   lapNoticeUntil = 0;
 let laps = 3;
+let brakePlan = null;
 function selectMode(n) {
   laps = n;
   $('classic').setAttribute('aria-pressed', String(laps === 3));
@@ -273,6 +274,7 @@ function start(restart = false) {
     return;
   }
   race = createRace(world.length, laps);
+  brakePlan = null;
   replay.reset();
   $('total').textContent = laps;
   lap = 1;
@@ -365,12 +367,12 @@ function updateHUD() {
   if ($('notice').textContent !== notice) $('notice').textContent = notice;
   $('notice').hidden = !notice;
 
-  const target = world.targetSpeed(race.distance, 59, race.lateral);
-  const braking = race.speed > target + 2 && target < 58;
+  brakePlan = active ? world.brakeAdvice(race, brakePlan) : null;
+  const braking = !!brakePlan;
   $('corner-hint').hidden = !active || !!notice || (!braking && (corner.ahead === 0 || corner.ahead > 150));
   if (!$('corner-hint').hidden)
     $('corner-hint').textContent = braking
-      ? '刹车　' + Math.round(target * 3.6) + ' km/h'
+      ? '刹车　' + brakePlan.kph + ' km/h'
       : corner.name + '　' + Math.ceil(corner.ahead / 10) * 10 + ' m';
   $('corner-hint').classList.toggle('braking', braking);
   $('position').textContent = position(race);
@@ -430,7 +432,7 @@ function tick(now) {
     }
   }
   if (phase === 'racing' || phase === 'countdown') updateHUD();
-  sound.update(race, phase === 'racing', !!(keys.gas || gyro) && !keys.brake);
+  sound.update(race, phase === 'racing', !!(keys.gas || gyro) && !keys.brake && !race.lifted);
   world.draw(
     race,
     dt,

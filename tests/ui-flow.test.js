@@ -90,7 +90,7 @@ async function harness() {
       draw() {},
       curvature: () => 0,
       upcoming: () => ({ name: '发卡弯', ahead: 100 }),
-      targetSpeed: () => 30,
+      brakeAdvice: () => null,
     }),
     createPlayweftSoloClient: () => ({ destroy() {} }),
   });
