@@ -5,7 +5,7 @@ import { buildCoast } from './scenery.js';
 import { createGarage } from './cars.js';
 import { createEffects } from './effects.js';
 
-export async function createWorld(canvas, onLost) {
+export async function createWorld(canvas, images, onLost) {
   const renderer = new T.WebGPURenderer({
     canvas,
     antialias: true,
@@ -30,17 +30,14 @@ export async function createWorld(canvas, onLost) {
   scene.fog = new T.FogExp2(0xb6c7df, 0.0046);
   scene.background = new T.Color(0x679ccf);
   const track = createTrack();
-  const loader = new T.TextureLoader();
   const maps = {};
-  const names = ['tree', 'shrubs', 'car', 'coast', 'rocks', 'asphalt'];
-  await Promise.all(
-    names.map(async (name) => {
-      const texture = await loader.loadAsync(import.meta.env.BASE_URL + 'coast/' + name + '.webp');
-      texture.colorSpace = T.SRGBColorSpace;
-      texture.anisotropy = name === 'asphalt' ? 8 : 4;
-      maps[name] = texture;
-    }),
-  );
+  for (const [name, image] of Object.entries(images)) {
+    const texture = new T.Texture(image);
+    texture.colorSpace = T.SRGBColorSpace;
+    texture.anisotropy = name === 'asphalt' ? 8 : 4;
+    texture.needsUpdate = true;
+    maps[name] = texture;
+  }
   const coast = buildCoast(scene, track, maps);
   const garage = createGarage(scene, maps);
   const effects = createEffects(scene);

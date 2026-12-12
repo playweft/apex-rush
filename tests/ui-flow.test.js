@@ -6,7 +6,7 @@ import * as physics from '../src/physics.js';
 import { horizonRollTarget } from '../src/camera-motion.js';
 
 // Execute the real UI controller against a small DOM adapter, without WebGL.
-async function harness() {
+async function harness({ autoLoad = true } = {}) {
   const html = fs.readFileSync('index.html', 'utf8');
   let document;
   class Element {
@@ -39,6 +39,7 @@ async function harness() {
     }
   }
   const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new Element()]));
+  for (const [, id] of html.matchAll(/<button id="([^"]+)"[^>]* disabled/g)) nodes[id].disabled = true;
   const buttons = ['left', 'right', 'gas', 'brake', 'boost'].map((key) => {
     const b = new Element();
     b.dataset.key = key;
@@ -70,6 +71,11 @@ async function harness() {
     },
     isSecureContext: true,
   };
+  const requests = [];
+  const tasks = [];
+  const run = (code) => vm.runInContext(code, context);
+  const script = (name) =>
+    fs.readFileSync('src/' + name + '.js', 'utf8').replace(/^import [^;]+;/gm, '').replace(/^export /gm, '');
   const context = vm.createContext({
     ...physics,
     createAudio: () => ({ update() {}, unlock() {} }),
@@ -93,16 +99,71 @@ async function harness() {
       brakeAdvice: () => null,
     }),
     createPlayweftSoloClient: () => ({ destroy() {} }),
+    setTimeout: (fn) => tasks.push(fn),
+    Image: class {
+      constructor() {
+        requests.push(this);
+      }
+    },
+    loadController() {
+      run(script('main'));
+      return { boot: run('boot') };
+    },
   });
-  await vm.runInContext(
-    fs
-      .readFileSync('src/main.js', 'utf8')
-      .replace(/^import [^;]+;/gm, '')
-      .replace(/^boot\(\);/m, 'const ready=boot();') + '\nready',
-    context,
+  run(script('menu'));
+  run(
+    script('entry')
+      .replace("import('./main.js')", 'loadController()')
+      .replace('import.meta.env.BASE_URL', "'/apex-rush/'"),
   );
-  return { nodes, document, run: (code) => vm.runInContext(code, context) };
+  if (autoLoad) {
+    window.events.load();
+    const ready = tasks.shift()();
+    requests.forEach((image) => image.onload());
+    await ready;
+  }
+  return { nodes, document, run, window, tasks, requests };
 }
+
+test('menu works before load and the race waits for the last texture', async () => {
+  const { nodes, run, window, tasks, requests, document } = await harness({ autoLoad: false });
+  nodes.quick.onclick();
+  assert.equal(nodes.quick.attrs['aria-pressed'], 'true');
+  assert.equal(nodes.start.disabled, true);
+  assert.equal(nodes.motion.disabled, true);
+  assert.equal(tasks.length, 0);
+  window.events.load();
+  assert.equal(run('typeof boot'), 'undefined');
+  assert.equal(requests.length, 0);
+  const ready = tasks.shift()();
+  assert.equal(run('typeof boot'), 'function');
+  assert.equal(new Set(requests.map((image) => image.src)).size, 6);
+  assert.ok(requests.every((image) => image.src.startsWith('/apex-rush/coast/')));
+  requests.slice(1).forEach((image) => image.onload());
+  await Promise.resolve();
+  assert.equal(nodes.start.disabled, true);
+  requests[0].onload();
+  await ready;
+  assert.equal(document.body.dataset.phase, 'ready');
+  assert.equal(nodes.start.disabled, false);
+  assert.equal(nodes.motion.disabled, false);
+  nodes.start.onclick();
+  assert.equal(run('race.laps'), 1);
+});
+
+test('an unavailable race texture leaves a working reload button', async () => {
+  const { window, tasks, requests, nodes, document, run } = await harness({ autoLoad: false });
+  window.events.load();
+  const ready = tasks.shift()();
+  requests[0].onerror();
+  await ready;
+  assert.equal(document.body.dataset.phase, 'error');
+  assert.equal(nodes.start.disabled, false);
+  assert.equal(nodes.start.textContent, '重新加载');
+  run('location.reload = () => { location.reloaded = true; }');
+  nodes.start.onclick();
+  assert.equal(run('location.reloaded'), true);
+});
 
 test('race, pause, resume and finish show only the relevant controls', async () => {
   const h = await harness();

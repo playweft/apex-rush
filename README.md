@@ -12,6 +12,7 @@ Playweft 可导入游戏根 URL 或 `playweft.json`。通过 MessageChannel 初�
 
 ## 结构
 
+- `src/entry.js` 先加载菜单和 Playweft 通信。平台在 iframe 的 `load` 事件后显示菜单，玩家可以选圈数、切换声音或查看帮助。随后并行下载比赛模块和六张贴图，绘制首帧后开放起跑和重力转向。检查生产构建时，`load` 结束前应只请求 HTML、入口脚本和含标题字体的样式表。
 - `src/world.js` 通过 [Three.js r187 WebGPURenderer](https://threejs.org/docs/pages/WebGPURenderer.html) 初始化设备并管理镜头和帧循环。优先 WebGPU，由 Three.js 在初始化时自动选择 WebGL 2 后端。使用公开的材质和 TSL 接口。设备丢失时提供重新加载入口。
 - `src/scenery.js` 以约 96 米为一段生成赛道、岩壁和护栏，复用可见路段的树木和路侧设施实例。远景采用环景贴图，近景与赛道共享空间坐标。材质来源见 [素材说明](docs/artwork.md)。
 - `src/cars.js` 构建宽体 GT 和动态反射、车轮、转向、制动灯及氮气效果。影车只供显示。`src/effects.js` 维护滑移烟尘与胎痕的循环缓冲区。`src/audio.js` 使用 Web Audio 合成引擎、风噪、胎噪和撞击声。

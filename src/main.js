@@ -1,5 +1,4 @@
-import './style.css';
-import { createAudio } from './audio.js';
+import { $, sound, laps, showOverlay, showLoadError } from './menu.js';
 import { createReplay } from './ghost.js';
 import { horizonRollTarget } from './camera-motion.js';
 import { createWorld } from './world.js';
@@ -13,13 +12,7 @@ import {
   clamp,
   NITRO_MINIMUM,
 } from './physics.js';
-import { createPlayweftSoloClient } from './playweft-solo-client.js';
-const $ = (id) => document.getElementById(id);
-// Keep long presses on the play surface from opening a browser menu.
-$('game').addEventListener('contextmenu', (event) => event.preventDefault());
-const platform = createPlayweftSoloClient();
-const sound = createAudio(),
-  replay = createReplay();
+const replay = createReplay();
 let world,
   race,
   phase = 'loading',
@@ -31,32 +24,17 @@ let world,
   smoothedSteer = 0,
   lap = 1,
   lapNoticeUntil = 0;
-let laps = 3;
 let brakePlan = null;
-function selectMode(n) {
-  laps = n;
-  $('classic').setAttribute('aria-pressed', String(laps === 3));
-  $('quick').setAttribute('aria-pressed', String(laps === 1));
-}
-$('quick').onclick = () => selectMode(1);
-$('classic').onclick = () => selectMode(3);
-$('sound').setAttribute('aria-pressed', String(!sound.muted));
-$('sound').onclick = () => {
-  sound.toggle();
-  $('sound').setAttribute('aria-pressed', String(!sound.muted));
-};
+
 function fail(error) {
-  console.error(error);
   world?.renderer.setAnimationLoop(null);
   if (race) clearInput();
   setPhase('error');
-  $('start').disabled = false;
-  showOverlay('加载中断', '请检查网络和浏览器硬件加速设置。', '重新加载');
-  $('start').onclick = () => location.reload();
+  showLoadError(error);
 }
-async function boot() {
+export async function boot(images) {
   try {
-    world = await createWorld($('track'), fail);
+    world = await createWorld($('track'), images, fail);
     if (phase === 'error') return;
     race = createRace(world.length);
     let path = '';
@@ -66,6 +44,7 @@ async function boot() {
     }
     $('route').setAttribute('d', path + 'Z');
     world.draw(race, 0, true, 0);
+    $('start').onclick = () => start();
     $('start').textContent = '开始比赛';
     $('start').disabled = false;
     $('motion').disabled = false;
@@ -183,29 +162,7 @@ window.addEventListener('keydown', (event) => {
     pause();
     return;
   }
-  if (!$('overlay').hidden) {
-    if (event.key === 'Tab') {
-      const controls = [...$('overlay').querySelectorAll('button:not(:disabled),summary,a[href]')].filter(
-        (el) => el.getClientRects().length > 0,
-      );
-      const first = controls[0],
-        lastControl = controls.at(-1);
-      if (
-        event.shiftKey &&
-        (document.activeElement === first || !$('overlay').contains(document.activeElement))
-      ) {
-        event.preventDefault();
-        lastControl?.focus();
-      } else if (
-        !event.shiftKey &&
-        (document.activeElement === lastControl || !$('overlay').contains(document.activeElement))
-      ) {
-        event.preventDefault();
-        first?.focus();
-      }
-    }
-    return;
-  }
+  if (!$('overlay').hidden) return;
   if (event.target instanceof HTMLButtonElement && (event.code === 'Space' || event.code === 'Enter'))
     return;
   if (mapping[event.code]) {
@@ -246,14 +203,6 @@ function setPhase(value) {
   $('overlay').hidden = driving;
   $('results').hidden = value !== 'finished';
   $('intro').hidden = value === 'paused' || value === 'finished';
-}
-function showOverlay(title, description, button) {
-  $('overlay').hidden = false;
-  $('menu-title').textContent = title;
-  $('intro').textContent = description;
-  $('start').textContent = button;
-  $('instructions').open = false;
-  $('start').focus({ preventScroll: true });
 }
 function start(restart = false) {
   if (!race || phase === 'error') return;
@@ -298,7 +247,6 @@ function pause() {
     showOverlay('已暂停', '', '继续比赛');
   } else if (phase === 'paused') start();
 }
-$('start').onclick = () => start();
 $('restart').onclick = () => start(true);
 $('pause').onclick = pause;
 function suspendMotion() {
@@ -440,6 +388,3 @@ function tick(now) {
     horizonRollTarget(lastTilt, neutral, gyro && (phase === 'racing' || phase === 'countdown')),
   );
 }
-$('motion').disabled = true;
-boot();
-window.addEventListener('pagehide', () => platform.destroy(), { once: true });

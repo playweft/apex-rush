@@ -1,4 +1,9 @@
-@import '@fontsource/russo-one/latin-400.css';
+/* Keep the title's small Latin font in the first stylesheet, without another round trip. */
+@font-face {
+  font-family: 'Russo One';
+  font-display: swap;
+  src: url('@fontsource/russo-one/files/russo-one-latin-400-normal.woff2?inline') format('woff2');
+}
 
 :root {
   --lime: #d3ff00;
