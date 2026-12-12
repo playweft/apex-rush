@@ -1,56 +1,174 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#0c181f">
-  <meta name="description" content="极速山脊：与五名电脑车手展开三圈街机竞速。支持键盘和手机重力转向。">
-  <link rel="icon" href="./icon.svg">
-  <title>极速山脊 · Apex Rush</title>
-</head>
-<body data-phase="ready">
-<main id="game">
-  <canvas id="track" aria-label="3D 赛车赛道"></canvas>
-  <div id="race-ui" inert>
-    <button id="pause" class="pause-button" aria-label="暂停比赛" title="暂停 · Esc" disabled><span aria-hidden="true">Ⅱ</span></button>
-    <section class="hud" aria-label="比赛数据">
-      <div><span class="label">名次</span><strong><b id="position">6</b><em>/6</em></strong></div>
-      <div><span class="label">圈数</span><strong><b id="lap">1</b><em>/3</em></strong></div>
-      <div class="race-clock"><span class="label">用时</span><strong id="time">00:00.00</strong></div>
-    </section>
-    <button id="recenter" class="recenter" hidden>回正</button>
-    <div class="race-message"><div id="notice" role="status" aria-live="polite"></div><div id="corner-hint" hidden></div></div>
-    <div class="driving">
-      <div class="nitro"><div class="label"><span id="nitro-label">氮气</span><span class="nitro-key">空格</span></div><div class="nitro-meter" role="meter" aria-label="氮气储量，至少 25% 可用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="nitro"></i></div></div>
-      <div class="speed"><b id="speed">0</b><span>km/h</span></div>
-    </div>
-    <nav class="touch" aria-label="驾驶控制">
-      <div class="steering-controls"><button data-key="left" aria-label="左转">◀</button><button data-key="right" aria-label="右转">▶</button></div>
-      <div class="pedals"><button data-key="brake">刹车</button><button data-key="gas" class="gas">油门</button><button data-key="boost" class="boost">氮气</button></div>
-    </nav>
-  </div>
-  <div id="countdown" aria-live="assertive"></div>
-  <section id="overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="menu-title">
-    <div class="menu-card">
-      <div class="brand"><img src="./icon.svg" width="28" height="28" alt=""><span>APEX RUSH</span></div>
-      <h1 id="menu-title">极速山脊</h1>
-      <p id="intro">海岸环线 · 3 圈 · 6 位车手</p>
-      <dl id="results" class="results" hidden><div><dt>名次</dt><dd id="result-position"></dd></div><div><dt>用时</dt><dd id="result-time"></dd></div></dl>
-      <button class="primary" id="start">开始比赛 <span aria-hidden="true">↗</span></button>
-      <div class="motion-settings">
-        <div class="motion-buttons"><button id="motion" type="button" aria-pressed="false">启用重力转向</button><button id="calibrate" type="button" hidden>回正</button></div>
-        <p id="motion-status" role="status">倾斜转向，自动油门</p>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#101420" />
+    <meta
+      name="description"
+      content="驾驶宽体 GT 驰骋海岸环线，挑战五名对手。支持键盘、触控和手机重力转向。"
+    />
+    <link rel="icon" href="./icon.svg" />
+    <title>极速山脊 · Apex Rush</title>
+  </head>
+  <body data-phase="loading">
+    <main id="game">
+      <canvas id="track" aria-label="3D 海岸赛道"></canvas>
+      <div id="race-ui" inert>
+        <section class="hud" aria-label="比赛数据">
+          <button id="pause" aria-label="暂停比赛" title="暂停 · Esc" disabled>
+            <svg viewBox="0 0 24 24"><path d="M5 4h5v16H5zm9 0h5v16h-5z" /></svg>
+          </button>
+          <strong aria-label="名次"><b id="position">6</b>/6</strong>
+          <span class="lap-label">LAP <b id="lap">1</b>/<b id="total">3</b></span>
+        </section>
+        <svg id="map" viewBox="-348 -278 660 610" aria-label="赛道位置">
+          <path id="route" fill="none" stroke="white" stroke-width="21" stroke-linejoin="round" />
+          <circle id="marker" r="42" fill="currentColor" />
+        </svg>
+        <button id="recenter" hidden aria-label="以当前握姿回正" title="回正">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="7" />
+            <path d="M12 1v6m0 10v6M1 12h6m10 0h6" />
+          </svg>
+        </button>
+        <div class="race-message">
+          <div id="notice" role="status"></div>
+          <div id="corner-hint" hidden></div>
+        </div>
+        <nav class="touch" aria-label="驾驶控制">
+          <div class="steering-controls">
+            <button data-key="left" aria-label="左转">
+              <svg viewBox="0 0 24 24"><path d="M18 3H11L3 12l8 9h7l-8-9z" /></svg>
+            </button>
+            <button data-key="right" aria-label="右转">
+              <svg viewBox="0 0 24 24"><path d="M6 3h7l8 9-8 9H6l8-9z" /></svg>
+            </button>
+          </div>
+          <button data-key="brake" aria-label="刹车或倒车" title="刹车 · S">
+            <svg viewBox="0 0 64 64" fill="currentColor">
+              <path
+                fill-rule="evenodd"
+                d="M46 8A28 28 0 1 0 56 47L48 40A19 19 0 0 0 40 15ZM32 16a16 16 0 1 0 .001 32A16 16 0 0 0 32 16Z"
+              />
+              <circle cx="32" cy="32" r="12" fill="none" stroke="currentColor" stroke-width="4" />
+              <circle cx="32" cy="32" r="6" />
+              <path d="M43 14l5-9 6 4-1 2q10 10 7 26l2 1-4 7-8-5q4-16-7-26Z" />
+              <g stroke="#302c27" stroke-linecap="round" stroke-width="4">
+                <path d="M31 10l3-1M13 19l2-2M10 40l-1-3M25 54l-3-1M46 51l-3 2" />
+              </g>
+            </svg>
+          </button>
+          <div class="speed"><b id="speed">0</b>km/h</div>
+          <button data-key="gas" aria-label="油门" title="油门">
+            <svg viewBox="0 0 48 48">
+              <path d="m7 41 5-33q1-5 7-5h11q6 0 7 5l4 33q0 4-4 4H11q-4 0-4-4Z" />
+              <path
+                d="m16 37 3-26m5 26V11m8 26-3-26"
+                stroke="#353332"
+                stroke-width="3"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+          <button data-key="boost" class="boost" aria-label="氮气加速" title="氮气 · 空格">
+            <svg
+              class="nitro-meter"
+              viewBox="0 0 100 100"
+              role="meter"
+              aria-label="氮气储量，至少 25% 可用"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="100"
+            >
+              <circle cx="50" cy="50" r="44" stroke="#ffffff20" fill="none" stroke-width="5" />
+              <circle
+                id="nitro"
+                cx="50"
+                cy="50"
+                r="44"
+                stroke="currentColor"
+                stroke-linecap="round"
+                fill="none"
+                stroke-width="5"
+                pathLength="100"
+                stroke-dasharray="100"
+                transform="rotate(-90 50 50)"
+              />
+              <path d="M26 32h13l15 18-15 18H26l15-18zm22 0h13l15 18-15 18H48l15-18z" />
+            </svg>
+          </button>
+        </nav>
       </div>
-      <details id="instructions"><summary>操作说明</summary><div class="instructions-body">
-        <p class="keyboard-help">方向键 / WASD 驾驶，空格氮气，Esc 暂停。</p>
-        <p class="touch-help">按住油门与方向键驾驶；重力模式下倾斜转向，自动油门。</p>
-        <p>氮气至少蓄到 25% 可用，点按也会消耗一格。弯前刹车，出弯加速。停稳后按住刹车可倒车。</p>
-        <a href="./help.html" target="_blank" rel="noopener">完整指南 ↗</a>
-      </div></details>
-      <p id="asset-status" class="asset-status" role="status" hidden></p>
-    </div>
-  </section>
-</main>
-<script type="module" src="/src/main.js"></script>
-</body>
+      <div id="countdown" aria-live="assertive"></div>
+      <section id="overlay" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+        <div class="menu">
+          <header><span class="streak"></span> 极速山脊</header>
+          <h1 id="menu-title" lang="en">APEX <i>RUSH</i></h1>
+          <p id="intro">海岸环线 <span>2.60 KM</span></p>
+          <div class="modes" role="group" aria-label="比赛圈数">
+            <button id="quick" aria-pressed="false">快赛 <b>1</b> 圈</button>
+            <button id="classic" aria-pressed="true">标准 <b>3</b> 圈</button>
+          </div>
+          <dl id="results" hidden>
+            <div>
+              <dt>名次</dt>
+              <dd id="result-position"></dd>
+            </div>
+            <div>
+              <dt>总用时</dt>
+              <dd id="result-time"></dd>
+            </div>
+            <div>
+              <dt>最佳圈</dt>
+              <dd id="result-best"></dd>
+            </div>
+            <div>
+              <dt id="gap-label">落后冠军</dt>
+              <dd id="result-gap"></dd>
+            </div>
+          </dl>
+          <div id="pause-info" hidden></div>
+          <button id="start" disabled>准备赛道…</button>
+          <div class="settings">
+            <button id="motion" aria-pressed="false">启用重力转向</button>
+            <button id="calibrate" hidden>回正</button>
+            <button id="restart" hidden>重新开始</button>
+          </div>
+          <p id="motion-status" role="status"></p>
+        </div>
+        <div class="utilities">
+          <button id="sound" aria-label="声音" aria-pressed="true" title="声音">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-width="2"
+            >
+              <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3Z" />
+              <path class="waves" d="M16 8q4 4 0 8m3-11q6 7 0 14" />
+              <path class="mute" d="m16 9 6 6m0-6-6 6" />
+            </svg>
+          </button>
+          <details id="instructions">
+            <summary title="操作说明" aria-label="操作说明">?</summary>
+            <div class="instructions-body">
+              <strong>驾驶指南</strong>
+              <p class="keyboard-help">方向键或 WASD 驾驶，空格加速，Esc 暂停。</p>
+              <p class="touch-help">按住油门和方向键驾驶。启用重力后，倾斜转向，自动加油。</p>
+              <p>弯前刹车，出弯按双箭头释放氮气。每次至少消耗 25%。停稳后按住刹车可倒车。</p>
+              <a href="./help.html" target="_blank" rel="noopener">完整指南 ↗</a>
+            </div>
+          </details>
+        </div>
+        <div class="hint">
+          <span class="keyboard-help"
+            ><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 驾驶　 <kbd>SPACE</kbd> 氮气</span
+          ><span class="touch-help">重力转向支持自动油门</span>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
 </html>

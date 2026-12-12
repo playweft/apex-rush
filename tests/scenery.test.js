@@ -1,42 +1,89 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {createTrack} from '../src/track.js';
-import {NATURE_MODELS,createTerrain,buildTerrain,sceneryPlacements,addModelInstances,addSky} from '../src/scenery.js';
-const track=createTrack(),terrain=createTerrain(track);
+import * as T from 'three/webgpu';
+import { createTrack } from '../src/track.js';
+import { bodywork } from '../src/cars.js';
+import { buildCoast } from '../src/scenery.js';
 
-test('scenery stays clear of road and uses bounded deterministic populations',()=>{
- const a=sceneryPlacements(terrain),b=sceneryPlacements(terrain);
- assert.deepEqual(a,b);assert.ok(a.flat().length>150);assert.ok(a.flat().length<=505);
- for(const group of a)for(const p of group){assert.ok(terrain.surface(p.x,p.z).distance>=19);assert.ok(Number.isFinite(p.y));}
+const track = createTrack();
+function finiteAttributes(geometry) {
+  for (const name of ['position', 'uv', 'normal'])
+    assert.ok(geometry.attributes[name].array.every(Number.isFinite), name);
+}
+test('GT has a sculpted, UV-mapped rear, full body and separate lights', () => {
+  const parts = bodywork();
+  for (const geometry of Object.values(parts)) {
+    finiteAttributes(geometry);
+    geometry.computeBoundingBox();
+  }
+  const rear = parts.rear.boundingBox.getSize(new T.Vector3());
+  assert.ok(rear.x >= 1.9 && rear.z > 0.21);
+  assert.ok(parts.paint.boundingBox.max.z > 1.9);
+  assert.ok(parts.paint.boundingBox.max.y > 1.1);
 });
 
-test('terrain triangles stay below the driving surface',()=>{
- const scene=new THREE.Scene();buildTerrain(scene,terrain);scene.updateMatrixWorld(true);
- const ray=new THREE.Raycaster();
- for(let d=0;d<track.length;d+=25)for(const lateral of [-7,0,7]){
-  const p=track.frame(d,lateral).p;
-  ray.set(new THREE.Vector3(p.x,100,p.z),new THREE.Vector3(0,-1,0));
-  const hit=ray.intersectObjects(scene.children)[0];assert.ok(hit);assert.ok(hit.point.y<p.y-.05,`terrain clips road at ${d}, ${lateral}`);
- }
-});
-
-test('nature GLBs load and are drawn in bounded instance batches',async()=>{
- let bytes=0;
- for(const name of NATURE_MODELS){
-  const data=fs.readFileSync(`public/models/nature/${name}.glb`);bytes+=data.length;
-  const model=await new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'');
-  const scene=new THREE.Scene();
-  addModelInstances(scene,model.scene,[{x:0,y:0,z:0,height:8,rotation:0,tint:1},{x:20,y:0,z:0,height:10,rotation:1,tint:.9}]);
-  assert.ok(scene.children.length>0&&scene.children.length<12);
-  for(const batch of scene.children){assert.ok(batch.isInstancedMesh);assert.equal(batch.count,2);assert.ok(Number.isFinite(batch.boundingSphere.radius));}
- }
- assert.ok(bytes<120000);
-});
-
-test('sky shader directives have valid line boundaries',()=>{
- const sky=addSky(new THREE.Scene());
- assert.ok(sky.material.fragmentShader.includes('\n#include <colorspace_fragment>\n'));
+test('coast sectors meet without gaps, wrap across the finish, and keep the lane clear', (t) => {
+  // Canvas artwork is browser tested. Stub rasterization to exercise the actual
+  // track meshes, visibility, instancing and projection without a GPU.
+  const ctx = new Proxy(
+    { createLinearGradient: () => ({ addColorStop() {} }) },
+    { get: (o, k) => o[k] ?? (() => {}) },
+  );
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  t.after(() => {
+    delete globalThis.document;
+  });
+  const maps = Object.fromEntries(
+    ['tree', 'coast', 'asphalt', 'shrubs', 'rocks'].map((k) => [
+      k,
+      new T.Texture({ width: 512, height: 256 }),
+    ]),
+  );
+  const scene = new T.Scene(),
+    coast = buildCoast(scene, track, maps);
+  scene.updateMatrixWorld();
+  const chunks = scene.children.filter((o) => o.isGroup);
+  let posts = 0;
+  for (const [i, c] of chunks.entries()) {
+    const geo = c.getObjectByName('asphalt').geometry;
+    finiteAttributes(geo);
+    const end = geo.attributes.position;
+    const start = chunks[(i + 1) % chunks.length].getObjectByName('asphalt').geometry.attributes.position;
+    for (let j = 0; j < 5; j++)
+      assert.deepEqual(
+        Array.from(end.array.slice((end.count - 5 + j) * 3, (end.count - 4 + j) * 3)),
+        Array.from(start.array.slice(j * 3, j * 3 + 3)),
+      );
+    for (const name of ['steel', 'tree', 'treeRight']) {
+      const batch = c.getObjectByName(name);
+      if (!batch) continue;
+      assert.ok(batch.isInstancedMesh);
+      for (let k = 0; k < batch.count; k++) {
+        const matrix = new T.Matrix4();
+        batch.getMatrixAt(k, matrix);
+        const base = new T.Vector3(
+          name === 'tree' ? -0.27 : name === 'treeRight' ? 0.27 : 0,
+          -0.5,
+          0,
+        ).applyMatrix4(matrix);
+        if (name === 'steel' && base.y > 13) continue;
+        const hint = ((i + 0.5) * track.length) / chunks.length;
+        const projected = track.project(base.x, base.z, hint);
+        if (base.y < projected.p.y + 3) {
+          assert.ok(Math.abs(projected.lateral) > 9.9, name + ' at ' + projected.distance);
+          posts++;
+        }
+      }
+    }
+  }
+  assert.ok(posts > 1600);
+  const camera = new T.PerspectiveCamera();
+  for (const d of [0, 1, 42, 480, 703, 1270, 2100, track.length - 0.2, 2 * track.length]) {
+    camera.position.copy(track.frame(d).p);
+    coast.update(camera, d);
+    const active = chunks.filter((c) => c.visible);
+    assert.ok(active.length >= 3 && active.length <= 6);
+    assert.ok(chunks[Math.floor(((d % track.length) / track.length) * chunks.length)].visible);
+    if (d === 0) assert.ok(chunks.at(-1).visible);
+  }
 });
